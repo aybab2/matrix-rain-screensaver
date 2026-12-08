@@ -33,10 +33,10 @@ Keys while it is running
 Ctrl+M starts it any time
   Set up by hotkey-install.ps1 (starts with Windows). Remove with hotkey-uninstall.ps1.
   While it is on, other programs don't get Ctrl+M.
-  It also checks once a minute that the screen saver is still switched on. Some apps
-  (video calls, games) switch it off and never switch it back on; the listener puts back
-  what you chose in Screen Saver Settings and notes the app in screensaver-restore.log.
-  If you set the screen saver to (None), it leaves it off.
+  It also starts the screen saver itself after the wait set in Screen Saver Settings.
+  On this PC Windows keeps resetting its own screen saver switch to "off", so Windows
+  never starts it. The listener doesn't start it over a full-screen game, video or
+  presentation, or on the lock screen. Set the screen saver to (None) to switch it off.
 
 Stopping it
   Move the mouse, click, or press any other key.

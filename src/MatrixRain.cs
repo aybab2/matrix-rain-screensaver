@@ -32,6 +32,10 @@ namespace MatrixRain
         [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint uParam, ref int pvParam, uint winIni);
         [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint uParam, IntPtr pvParam, uint winIni);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+        [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+        [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+        [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
         [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
@@ -913,9 +917,15 @@ namespace MatrixRain
             }
         }
 
-        // Compares the saved screen saver settings with the live ones and re-applies the saved ones
-        // if something turned the screen saver off. Saved settings are never changed here.
-        static void RestoreScreenSaverIfOff()
+        // On this PC Windows keeps resetting its live screen saver setting to "off" within a minute of it
+        // being switched on, so Windows never starts the screen saver itself. The listener therefore starts
+        // it: when there has been no keyboard/mouse input for the wait chosen in Screen Saver Settings.
+        // It uses the saved settings only and never changes them. Choosing (None) there switches this off.
+        static Process launched;
+        static uint launchedAtInput;
+        static bool everLaunched;
+
+        static void StartScreenSaverIfIdle()
         {
             try
             {
@@ -928,31 +938,33 @@ namespace MatrixRain
                     if (!int.TryParse(Convert.ToString(k.GetValue("ScreenSaveActive")), out savedActive)) return;
                     if (!int.TryParse(Convert.ToString(k.GetValue("ScreenSaveTimeOut")), out savedTimeout)) return;
                 }
-                if (savedActive != 1 || savedTimeout <= 0 || string.IsNullOrEmpty(scr)) return; // user chose "off"
+                if (savedActive != 1 || savedTimeout <= 0 || string.IsNullOrEmpty(scr) || !File.Exists(scr)) return;
 
-                const uint SPI_GETSCREENSAVETIMEOUT = 14, SPI_SETSCREENSAVETIMEOUT = 15;
-                const uint SPI_GETSCREENSAVEACTIVE = 16, SPI_SETSCREENSAVEACTIVE = 17, SPIF_SENDCHANGE = 2;
-                int liveActive = 0, liveTimeout = 0;
-                Native.SystemParametersInfo(SPI_GETSCREENSAVEACTIVE, 0, ref liveActive, 0);
-                Native.SystemParametersInfo(SPI_GETSCREENSAVETIMEOUT, 0, ref liveTimeout, 0);
-                if (liveActive != 0 && liveTimeout == savedTimeout) return;
+                Native.LASTINPUTINFO li = new Native.LASTINPUTINFO();
+                li.cbSize = 8;
+                if (!Native.GetLastInputInfo(ref li)) return;
+                uint idleMs = unchecked((uint)Environment.TickCount - li.dwTime);
+                if (idleMs < (uint)savedTimeout * 1000u) return;
 
-                Native.SystemParametersInfo(SPI_SETSCREENSAVETIMEOUT, (uint)savedTimeout, IntPtr.Zero, SPIF_SENDCHANGE);
-                Native.SystemParametersInfo(SPI_SETSCREENSAVEACTIVE, 1, IntPtr.Zero, SPIF_SENDCHANGE);
+                // Already showing? (ours, or one Windows started after all)
+                if (launched != null) { launched.Refresh(); if (!launched.HasExited) return; }
+                int running = 0;
+                Native.SystemParametersInfo(114, 0, ref running, 0); // SPI_GETSCREENSAVERRUNNING
+                if (running != 0) return;
+                // Shown once already and nobody has touched anything since: don't start it again.
+                if (everLaunched && li.dwTime == launchedAtInput) return;
 
-                // Note what was in front, to help find the app that keeps turning it off.
-                string fg = "?";
-                try
-                {
-                    uint pid;
-                    Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid);
-                    fg = Process.GetProcessById((int)pid).ProcessName;
-                }
-                catch { }
-                string log = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "screensaver-restore.log");
-                if (File.Exists(log) && new FileInfo(log).Length > 100000) File.Delete(log);
-                File.AppendAllText(log, string.Format("{0:yyyy-MM-dd HH:mm:ss}  restored (was active={1}, wait={2}s; now wait={3}s)  foreground app: {4}\r\n",
-                    DateTime.Now, liveActive, liveTimeout, savedTimeout, fg));
+                if (Native.GetSystemMetrics(0x1000) != 0) return;          // remote desktop session
+                if (Native.GetForegroundWindow() == IntPtr.Zero) return;   // locked / secure desktop
+                int state;
+                if (Native.SHQueryUserNotificationState(out state) == 0 && (state == 2 || state == 3 || state == 4))
+                    return; // full-screen app, game or presentation in front
+
+                ProcessStartInfo psi = new ProcessStartInfo(scr, "/s");
+                psi.UseShellExecute = false;
+                launched = Process.Start(psi);
+                launchedAtInput = li.dwTime;
+                everLaunched = true;
             }
             catch { }
         }
@@ -965,18 +977,23 @@ namespace MatrixRain
                 if (!created) return 0; // already running
                 HotkeyWindow w = new HotkeyWindow();
                 const uint MOD_CONTROL = 0x2, MOD_NOREPEAT = 0x4000;
-                if (!Native.RegisterHotKey(w.Handle, 1, MOD_CONTROL | MOD_NOREPEAT, 0x4D)) // 'M'
+                bool hotkey = Native.RegisterHotKey(w.Handle, 1, MOD_CONTROL | MOD_NOREPEAT, 0x4D); // 'M'
+                // Started by hand (not at sign-in with /startup) and Ctrl+M is taken: report it, as before.
+                if (!hotkey && Array.IndexOf(Environment.GetCommandLineArgs(), "/startup") < 0)
                 {
                     w.DestroyHandle();
-                    return 2; // Ctrl+M is in use by another program
+                    return 2;
                 }
-                // Some apps (video calls, games) switch the screen saver off and never switch it back on.
-                // Once a minute, put Windows' live setting back to what is saved in Screen Saver Settings.
+                // Every 15 s: start the screen saver after the idle wait, and keep trying to get Ctrl+M
+                // in case another program held it briefly while Windows was starting.
                 System.Windows.Forms.Timer guard = new System.Windows.Forms.Timer();
-                guard.Interval = 60000;
-                guard.Tick += delegate { RestoreScreenSaverIfOff(); };
+                guard.Interval = 15000;
+                guard.Tick += delegate
+                {
+                    if (!hotkey) hotkey = Native.RegisterHotKey(w.Handle, 1, MOD_CONTROL | MOD_NOREPEAT, 0x4D);
+                    StartScreenSaverIfIdle();
+                };
                 guard.Start();
-                RestoreScreenSaverIfOff();
                 Application.Run();
                 guard.Stop();
                 Native.UnregisterHotKey(w.Handle, 1);
