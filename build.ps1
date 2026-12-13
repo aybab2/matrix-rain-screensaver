@@ -1,4 +1,4 @@
-# Builds MatrixRain.scr (the screensaver) and MatrixRain.exe (same program, used by the Ctrl+M hotkey)
+﻿# Builds MatrixRain.scr (the screensaver) and MatrixRain.exe (same program, used by the Ctrl+M hotkey)
 # from src\MatrixRain.cs using the C# compiler that ships with Windows.
 # Usage:  powershell -ExecutionPolicy Bypass -File build.ps1
 $ErrorActionPreference = 'Stop'
@@ -22,4 +22,4 @@ Copy-Item -Force $tmp $scr
 Move-Item -Force $tmp $exe
 Write-Host "Built $scr and $exe"
 
-if ($listener.Count -gt 0) { Start-Process $exe -ArgumentList '/hotkey'; Write-Host 'Restarted the Ctrl+M hotkey listener.' }
+if ($listener.Count -gt 0) { Start-Process $exe -ArgumentList '/hotkey','/startup'; Write-Host 'Restarted the Ctrl+M hotkey listener.' }

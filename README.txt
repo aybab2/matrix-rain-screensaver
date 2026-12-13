@@ -31,7 +31,8 @@ Keys while it is running
   Changes made with the keys are remembered next time.
 
 Ctrl+M starts it any time
-  Set up by hotkey-install.ps1 (starts with Windows). Remove with hotkey-uninstall.ps1.
+  Set up by hotkey-install.ps1 (starts with Windows, and a scheduled task restarts it
+  within 15 minutes if it is ever closed). Remove both with hotkey-uninstall.ps1.
   While it is on, other programs don't get Ctrl+M.
   It also starts the screen saver itself after the wait set in Screen Saver Settings.
   On this PC Windows keeps resetting its own screen saver switch to "off", so Windows

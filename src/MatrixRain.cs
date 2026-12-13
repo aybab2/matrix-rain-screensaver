@@ -850,7 +850,12 @@ namespace MatrixRain
                 case "s": return RunFullScreen(settings);
                 case "p": return RunPreview(settings, value);
                 case "snapshot": return RunSnapshot(settings, args);
-                case "hotkey": return RunHotkeyListener();
+                case "hotkey":
+                    AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e)
+                    { Log("listener crashed: " + e.ExceptionObject); };
+                    Application.ThreadException += delegate(object o, ThreadExceptionEventArgs e)
+                    { Log("listener error: " + e.Exception); };
+                    return RunHotkeyListener();
                 default:
                     using (SettingsForm f = new SettingsForm(settings)) f.ShowDialog();
                     return 0;
@@ -944,29 +949,62 @@ namespace MatrixRain
                 li.cbSize = 8;
                 if (!Native.GetLastInputInfo(ref li)) return;
                 uint idleMs = unchecked((uint)Environment.TickCount - li.dwTime);
-                if (idleMs < (uint)savedTimeout * 1000u) return;
+                if (idleMs < (uint)savedTimeout * 1000u) { lastNote = null; return; }
+                uint idleS = idleMs / 1000u;
 
                 // Already showing? (ours, or one Windows started after all)
-                if (launched != null) { launched.Refresh(); if (!launched.HasExited) return; }
+                if (launched != null) { launched.Refresh(); if (!launched.HasExited) { Note("rain already running", idleS); return; } }
                 int running = 0;
                 Native.SystemParametersInfo(114, 0, ref running, 0); // SPI_GETSCREENSAVERRUNNING
-                if (running != 0) return;
+                if (running != 0) { Note("Windows says a screen saver is running", idleS); return; }
                 // Shown once already and nobody has touched anything since: don't start it again.
-                if (everLaunched && li.dwTime == launchedAtInput) return;
+                if (everLaunched && li.dwTime == launchedAtInput) { Note("already shown, no input since", idleS); return; }
 
-                if (Native.GetSystemMetrics(0x1000) != 0) return;          // remote desktop session
-                if (Native.GetForegroundWindow() == IntPtr.Zero) return;   // locked / secure desktop
+                if (Native.GetSystemMetrics(0x1000) != 0) { Note("remote desktop session", idleS); return; }
+                if (Native.GetForegroundWindow() == IntPtr.Zero) { Note("no foreground window (locked?)", idleS); return; }
                 int state;
                 if (Native.SHQueryUserNotificationState(out state) == 0 && (state == 2 || state == 3 || state == 4))
-                    return; // full-screen app, game or presentation in front
+                { Note("full-screen/busy state " + state + " (" + ForegroundName() + ")", idleS); return; }
 
                 ProcessStartInfo psi = new ProcessStartInfo(scr, "/s");
                 psi.UseShellExecute = false;
                 launched = Process.Start(psi);
                 launchedAtInput = li.dwTime;
                 everLaunched = true;
+                Note("started rain (" + ForegroundName() + " in front)", idleS);
+            }
+            catch (Exception ex) { Note("error: " + ex.GetType().Name + ": " + ex.Message, 0); }
+        }
+
+        // Writes one line to MatrixRain-listener.log (next to the program) each time the reason changes,
+        // so a missed screen saver can be explained later. Only logs once the idle wait has passed.
+        static string lastNote;
+        static void Note(string what, uint idleS)
+        {
+            if (what == lastNote) return;
+            lastNote = what;
+            Log("idle " + idleS + "s  " + what);
+        }
+
+        static void Log(string line)
+        {
+            try
+            {
+                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "MatrixRain-listener.log");
+                File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line + Environment.NewLine);
             }
             catch { }
+        }
+
+        static string ForegroundName()
+        {
+            try
+            {
+                uint pid;
+                Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid);
+                return Process.GetProcessById((int)pid).ProcessName;
+            }
+            catch { return "?"; }
         }
 
         static int RunHotkeyListener()
@@ -974,13 +1012,18 @@ namespace MatrixRain
             bool created;
             using (Mutex m = new Mutex(true, "MatrixRainScreensaver_Hotkey", out created))
             {
-                if (!created) return 0; // already running
+                bool startup = Array.IndexOf(Environment.GetCommandLineArgs(), "/startup") >= 0;
+                // Already running (the 15-minute keep-alive task finds this nearly every time): exit quietly.
+                if (!created) return 0;
                 HotkeyWindow w = new HotkeyWindow();
                 const uint MOD_CONTROL = 0x2, MOD_NOREPEAT = 0x4000;
                 bool hotkey = Native.RegisterHotKey(w.Handle, 1, MOD_CONTROL | MOD_NOREPEAT, 0x4D); // 'M'
+                Log("listener started" + (startup ? " at sign-in" : "") + ", pid " + Process.GetCurrentProcess().Id
+                    + ", Ctrl+M " + (hotkey ? "registered" : "taken, will retry"));
                 // Started by hand (not at sign-in with /startup) and Ctrl+M is taken: report it, as before.
-                if (!hotkey && Array.IndexOf(Environment.GetCommandLineArgs(), "/startup") < 0)
+                if (!hotkey && !startup)
                 {
+                    Log("listener exiting: Ctrl+M is taken");
                     w.DestroyHandle();
                     return 2;
                 }
@@ -990,11 +1033,16 @@ namespace MatrixRain
                 guard.Interval = 15000;
                 guard.Tick += delegate
                 {
-                    if (!hotkey) hotkey = Native.RegisterHotKey(w.Handle, 1, MOD_CONTROL | MOD_NOREPEAT, 0x4D);
+                    if (!hotkey)
+                    {
+                        hotkey = Native.RegisterHotKey(w.Handle, 1, MOD_CONTROL | MOD_NOREPEAT, 0x4D);
+                        if (hotkey) Log("Ctrl+M registered");
+                    }
                     StartScreenSaverIfIdle();
                 };
                 guard.Start();
                 Application.Run();
+                Log("listener exiting: message loop ended");
                 guard.Stop();
                 Native.UnregisterHotKey(w.Handle, 1);
                 w.DestroyHandle();

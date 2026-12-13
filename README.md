@@ -24,9 +24,9 @@ An indicator box shows the new speed, density or font size for a moment. Changes
 
 ## Ctrl+M hotkey (optional)
 
-`hotkey-install.ps1` makes **Ctrl+M** start the rain at any time. It runs a tiny listener (`MatrixRain.exe /hotkey`) now and at every sign-in, with no admin rights needed. `hotkey-uninstall.ps1` removes it. While it's installed, apps no longer receive Ctrl+M.
+`hotkey-install.ps1` makes **Ctrl+M** start the rain at any time. It runs a tiny listener (`MatrixRain.exe /hotkey`) now and at every sign-in, with no admin rights needed. A scheduled task, "MatrixRain listener keep-alive", starts it again within 15 minutes if anything ever closes it. `hotkey-uninstall.ps1` removes it. While it's installed, apps no longer receive Ctrl+M.
 
-The listener also starts the screen saver itself. On some PCs Windows keeps resetting its live screen saver setting to "off", so Windows never starts it even though Screen Saver Settings shows it on. The listener checks every 15 seconds. If there has been no keyboard or mouse input for the wait set in Screen Saver Settings, it starts the chosen screen saver. It doesn't start one over a full-screen game, video or presentation, on the lock screen, or in a Remote Desktop session. It never changes your settings; choose (None) to switch it off.
+The listener also starts the screen saver itself. On some PCs Windows keeps resetting its live screen saver setting to "off", so Windows never starts it even though Screen Saver Settings shows it on. The listener checks every 15 seconds. If there has been no keyboard or mouse input for the wait set in Screen Saver Settings, it starts the chosen screen saver. It doesn't start one over a full-screen game, video or presentation, on the lock screen, or in a Remote Desktop session. It never changes your settings; choose (None) to switch it off. It writes `MatrixRain-listener.log` next to the program: when it started, and why it did or didn't start the screen saver.
 
 ## Build
 
